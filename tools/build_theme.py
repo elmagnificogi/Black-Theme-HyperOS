@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 DIST = ROOT / "build"
 
-OUTPUT_NAME = "XM-OS4-Black-Mix-AllFixes-v9.mtz"
-TITLE = "XM OS4 纯黑混搭修复版 v9"
+VERSION = 10
+OUTPUT_NAME = f"XM-OS4-Black-Mix-AllFixes-v{VERSION}.mtz"
+TITLE = f"XM OS4 纯黑混搭修复版 v{VERSION}"
 AUTHOR = "elmagnifico"
 
 PURE_BLACK = ("纯黑", "魔鬼肌肉人")
@@ -117,6 +118,20 @@ def nearly_transparent_png(size: tuple[int, int]) -> bytes:
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     return output.getvalue()
+
+
+def solid_black_wallpaper(source: Path) -> bytes:
+    """Keep the source wallpaper dimensions, but replace every pixel with #000000."""
+    with Image.open(source) as original:
+        image = Image.new("RGB", original.size, (0, 0, 0))
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=100, subsampling=0)
+    payload = output.getvalue()
+    # Verify the decoded JPEG, not just the pixels passed to the encoder.
+    with Image.open(io.BytesIO(payload)) as decoded:
+        if decoded.getextrema() != ((0, 0), (0, 0), (0, 0)):
+            raise RuntimeError("Desktop wallpaper is not exactly black")
+    return payload
 
 
 def patch_icons(source: Path) -> tuple[bytes, dict]:
@@ -540,11 +555,12 @@ def description_xml() -> bytes:
         "通知栏、短信、拨号联系人来自至美 简约。"
         "内置方正启体字体。"
         "修复澎湃OS4桌面文件夹灰色背景、通知卡片圆角和桌面时钟天气读取。"
+        "桌面壁纸改为纯黑。"
         "锁屏左侧手电筒、右侧相机。"
     )
     xml = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <theme>
-<version><![CDATA[9.0]]></version>
+<version><![CDATA[{VERSION}.0]]></version>
 <uiVersion>17</uiVersion>
 <author><![CDATA[{AUTHOR}]]></author>
 <designer><![CDATA[{AUTHOR}]]></designer>
@@ -629,8 +645,8 @@ def build() -> tuple[Path, Path]:
                 }
             )
 
-        # Static desktop and lock wallpapers belonging to the selected Pure Black desktop/lockscreen.
-        desktop_wallpaper = component_path(pure, "wallpaper").read_bytes()
+        # The source desktop wallpaper is #0f0f0f; v10 uses true black instead.
+        desktop_wallpaper = solid_black_wallpaper(component_path(pure, "wallpaper"))
         lock_wallpaper = component_path(strongest, "lockscreen").read_bytes()
         add_bytes(mtz, "wallpaper/default_wallpaper.jpg", desktop_wallpaper)
         add_bytes(mtz, "wallpaper/default_lock_wallpaper.jpg", lock_wallpaper)
@@ -688,7 +704,7 @@ def build() -> tuple[Path, Path]:
         "lockstyleMix": lockstyle_report,
         "lockscreenPreview": lock_preview_path.name,
         "wallpapers": {
-            "desktop": "纯黑 / 魔鬼肌肉人",
+            "desktop": "#000000 (same size as 纯黑 / 魔鬼肌肉人)",
             "lockscreen": "地表最强 纯黑 / 库克船长",
         },
         "sha256": hashlib.sha256(output_path.read_bytes()).hexdigest(),

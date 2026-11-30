@@ -56,4 +56,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "纯黑混搭修复版 $GITHUB_REF_NAME" \
-            --notes "Redmi K20 Pro / HyperOS 4 测试版。主主题包和独立 4×2 天气时钟见附件。"
+            --notes "Redmi K20 Pro / HyperOS 4 主题。主主题包和独立 4×2 天气时钟见附件；具体改动见 README。"

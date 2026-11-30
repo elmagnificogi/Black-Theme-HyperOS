@@ -6,10 +6,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from PIL import Image
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v9.mtz"
+THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v10.mtz"
 WIDGET = BUILD / "XM-OS4-Black-Weather-Clock-4x2-v2.mtz"
 
 
@@ -37,9 +39,21 @@ class PackageTests(unittest.TestCase):
             description = ET.fromstring(package.read("description.xml"))
             self.assertEqual(description.findtext("author"), "elmagnifico")
             self.assertEqual(description.findtext("designer"), "elmagnifico")
-            self.assertEqual(description.findtext("version"), "9.0")
+            self.assertEqual(description.findtext("version"), "10.0")
             self.assertIn(package.read("fonts")[:4], {b"\x00\x01\x00\x00", b"OTTO", b"true"})
             self.assertNotIn("rights", " ".join(package.namelist()))
+
+    def test_wallpapers(self) -> None:
+        with zipfile.ZipFile(THEME) as package:
+            desktop = package.read("wallpaper/default_wallpaper.jpg")
+            lockscreen = package.read("wallpaper/default_lock_wallpaper.jpg")
+            with Image.open(io.BytesIO(desktop)) as image:
+                self.assertEqual(image.size, (1080, 2340))
+                self.assertEqual(image.convert("RGB").getextrema(), ((0, 0), (0, 0), (0, 0)))
+            self.assertEqual(
+                lockscreen,
+                (ROOT / "assets/strongest-black/components/lockscreen.mrc").read_bytes(),
+            )
 
     def test_folder_clock_and_notification_fixes(self) -> None:
         with zipfile.ZipFile(THEME) as package:
