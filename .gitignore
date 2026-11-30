@@ -1,0 +1,10 @@
+/com.android.thememanager/
+/dist/
+/build/
+/.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# 本机分析脚本与导出记录不进仓库
+/tools/inspect_*.py
+/tools/compare_*.py

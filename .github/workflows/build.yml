@@ -1,0 +1,59 @@
+name: Build MTZ
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python tools/build_theme.py
+      - run: python tools/build_standalone_clock_widget.py
+      - run: python -m unittest discover -s tests -v
+      - name: Checksums
+        run: cd build && sha256sum *.mtz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hyperos4-theme
+          path: |
+            build/*.mtz
+            build/*.manifest.json
+            build/*.lockscreen-preview.jpg
+            build/*.preview.png
+            build/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hyperos4-theme
+          path: build
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            build/*.mtz build/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "纯黑混搭修复版 $GITHUB_REF_NAME" \
+            --notes "Redmi K20 Pro / HyperOS 4 测试版。主主题包和独立 4×2 天气时钟见附件。"
