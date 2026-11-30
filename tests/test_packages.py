@@ -11,7 +11,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v10.mtz"
+THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v11.mtz"
 WIDGET = BUILD / "XM-OS4-Black-Weather-Clock-4x2-v2.mtz"
 
 
@@ -39,7 +39,7 @@ class PackageTests(unittest.TestCase):
             description = ET.fromstring(package.read("description.xml"))
             self.assertEqual(description.findtext("author"), "elmagnifico")
             self.assertEqual(description.findtext("designer"), "elmagnifico")
-            self.assertEqual(description.findtext("version"), "10.0")
+            self.assertEqual(description.findtext("version"), "11.0")
             self.assertIn(package.read("fonts")[:4], {b"\x00\x01\x00\x00", b"OTTO", b"true"})
             self.assertNotIn("rights", " ".join(package.namelist()))
 
@@ -73,14 +73,44 @@ class PackageTests(unittest.TestCase):
     def test_lockscreen_shortcuts_and_contact(self) -> None:
         with zipfile.ZipFile(THEME) as package:
             with zipfile.ZipFile(io.BytesIO(package.read("lockscreen"))) as lockscreen:
-                manifest = lockscreen.read("advance/manifest.xml").decode("utf-8")
-                config = lockscreen.read("advance/config.xml").decode("utf-8")
-                self.assertIn("miui.intent.action.TOGGLE_TORCH", manifest)
-                self.assertIn("com.android.camera", manifest)
-                self.assertIn("waiting for you", config)
-                self.assertIn("363562671", config)
-                self.assertNotIn("反馈QQ群", config)
-                self.assertNotIn("app_right", config)
+                manifest = ET.fromstring(lockscreen.read("advance/manifest.xml"))
+                config = ET.fromstring(lockscreen.read("advance/config.xml"))
+                groups = {group.get("text"): group for group in config.findall("Group")}
+                self.assertIn("锁屏左右快捷键", groups)
+                shortcuts = groups["锁屏左右快捷键"]
+                for side, default in (("left", "1"), ("right", "2")):
+                    choice = shortcuts.find(f"NumberChoice[@id='shortcut_{side}_mode']")
+                    self.assertIsNotNone(choice)
+                    self.assertEqual(choice.get("default"), default)
+                    self.assertEqual(
+                        [(item.get("value"), item.get("text")) for item in choice.findall("Item")],
+                        [("0", "关闭"), ("1", "手电筒"), ("2", "相机"), ("3", "自选应用（需解锁）")],
+                    )
+                    self.assertIsNotNone(shortcuts.find(f"AppPicker[@id='shortcut_{side}_app']"))
+                    for kind, value in (("torch", "1"), ("camera", "2"), ("app", "3")):
+                        button = manifest.find(f"Button[@name='lock_{side}_{kind}']")
+                        self.assertIsNotNone(button)
+                        self.assertIn(f"eq(#lock_{side}_choice,{value})", button.get("visibility"))
+                        self.assertIsNotNone(button.find("Triggers/Trigger[@action='up']"))
+                    app = manifest.find(f"Button[@name='lock_{side}_app']")
+                    self.assertIn(f"@shortcut_{side}_app.package", app.get("visibility"))
+                    self.assertIsNotNone(app.find(".//IntentCommand[@id='shortcut_" + side + "_app']"))
+                    self.assertIsNotNone(app.find(".//ExternCommand[@command='unlock']"))
+                self.assertIn("ifelse(isnull(#shortcut_left_mode),1,#shortcut_left_mode)",
+                              lockscreen.read("advance/manifest.xml").decode("utf-8"))
+                self.assertIn("ifelse(isnull(#shortcut_right_mode),2,#shortcut_right_mode)",
+                              lockscreen.read("advance/manifest.xml").decode("utf-8"))
+                for side in ("left", "right"):
+                    torch = manifest.find(f"Button[@name='lock_{side}_torch']")
+                    self.assertIsNotNone(torch.find(".//IntentCommand[@action='miui.intent.action.TOGGLE_TORCH']"))
+                    camera = manifest.find(f"Button[@name='lock_{side}_camera']")
+                    self.assertIsNotNone(camera.find(".//IntentCommand[@package='com.android.camera']"))
+                config_text = lockscreen.read("advance/config.xml").decode("utf-8")
+                self.assertIn("waiting for you", config_text)
+                self.assertIn("363562671", config_text)
+                self.assertNotIn("反馈QQ群", config_text)
+                self.assertNotIn("app_right", config_text)
+                self.assertNotIn("music_v", config_text)
 
     def test_widget(self) -> None:
         with zipfile.ZipFile(WIDGET) as package:

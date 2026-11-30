@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 DIST = ROOT / "build"
 
-VERSION = 10
+VERSION = 11
 OUTPUT_NAME = f"XM-OS4-Black-Mix-AllFixes-v{VERSION}.mtz"
 TITLE = f"XM OS4 纯黑混搭修复版 v{VERSION}"
 AUTHOR = "elmagnifico"
@@ -311,6 +311,54 @@ def patch_clock(source: Path) -> tuple[bytes, dict]:
     }
 
 
+def lock_shortcut_button(side: str, kind: str) -> str:
+    """Build one lockscreen button; mode 0 deliberately has no button."""
+    if side not in {"left", "right"} or kind not in {"torch", "camera", "app"}:
+        raise ValueError(f"Unsupported shortcut: {side}/{kind}")
+    mode = {"torch": 1, "camera": 2, "app": 3}[kind]
+    position = 'x="0"' if side == "left" else 'x="#sw" align="right"'
+    visibility = f"eq(#lock_{side}_choice,{mode})"
+    if kind == "app":
+        visibility += f"*not(eqs(@shortcut_{side}_app.package,''))"
+        image = (
+            f'<Image x="93" y="75" w="80" h="80" srcType="ApplicationIcon" '
+            f'srcExp="@shortcut_{side}_app.package+\',\'+@shortcut_{side}_app.class" '
+            'align="center" alignV="center" alpha="255*0.5" />'
+        )
+        command = (
+            '<ExternCommand command="unlock" />\n'
+            f'\t\t\t\t<IntentCommand id="shortcut_{side}_app" '
+            'action="android.intent.action.MAIN" package="com.android.settings" '
+            'class="com.android.settings.MainSettings" />'
+        )
+    elif kind == "torch":
+        image = (
+            '<Image x="93" y="75" w="80" h="80" src="lock/ic_flashlight.png" '
+            'alpha="120+135*#lightSwitch" align="center" alignV="center" />'
+        )
+        command = '''<VariableCommand name="lightSwitch" expression="!(#lightSwitch)" />
+                <IntentCommand action="miui.intent.action.TOGGLE_TORCH" package="com.android.systemui" broadcast="true">
+                    <Extra name="miui.intent.extra.IS_ENABLE" type="boolean" expression="#lightSwitch" />
+                </IntentCommand>'''
+    else:
+        image = '<Image x="93" y="75" src="lock/ic_camera.png" align="center" alignV="center" />'
+        command = '''<IntentCommand action="android.intent.action.MAIN" package="com.android.camera" class="com.android.camera.Camera">
+                    <Extra name="ShowCameraWhenLocked" type="boolean" expression="1" />
+                    <Extra name="StartActivityWhenLocked" type="boolean" expression="1" />
+                </IntentCommand>'''
+    return f'''<Button name="lock_{side}_{kind}" {position} y="#sh" w="186" h="150" alignV="bottom" alignChildren="true" visibility="{visibility}">
+        <Pressed>
+            <Rectangle x="0" y="0" w="186" h="150" fillColor="#ffffff" alpha="255*0.1" />
+        </Pressed>
+        {image}
+        <Triggers>
+            <Trigger action="up">
+                {command}
+            </Trigger>
+        </Triggers>
+    </Button>'''
+
+
 def patch_lockstyle_manifest(payload: bytes) -> bytes:
     """Replace only the strongest-black clock block with the current image clock."""
     text = payload.decode("utf-8")
@@ -339,40 +387,19 @@ def patch_lockstyle_manifest(payload: bytes) -> bytes:
     if count != 1:
         raise RuntimeError("VariableBinders block not found in strongest-black lockstyle")
 
-    shortcut_block = '''<!-- 系统快捷入口：左侧手电筒 -->
-	<Button name="lock_flashlight" x="0" y="#sh" w="186" h="150" alignV="bottom" alignChildren="true">
-		<Pressed>
-			<Rectangle x="0" y="0" w="186" h="150" fillColor="#ffffff" alpha="255*0.1" />
-		</Pressed>
-		<Image x="93" y="75" w="80" h="80" src="lock/ic_flashlight.png" alpha="120+135*#lightSwitch" align="center" alignV="center" />
-		<Triggers>
-			<Trigger action="up">
-				<!-- HyperOS 4: update the requested state before sending the explicit SystemUI broadcast. -->
-				<VariableCommand name="lightSwitch" expression="!(#lightSwitch)" />
-				<IntentCommand action="miui.intent.action.TOGGLE_TORCH" package="com.android.systemui" broadcast="true">
-					<Extra name="miui.intent.extra.IS_ENABLE" type="boolean" expression="#lightSwitch" />
-				</IntentCommand>
-			</Trigger>
-		</Triggers>
-	</Button>
+    choices = '''<Var name="lock_left_choice" expression="ifelse(isnull(#shortcut_left_mode),1,#shortcut_left_mode)" />
+    <Var name="lock_right_choice" expression="ifelse(isnull(#shortcut_right_mode),2,#shortcut_right_mode)" />
+    '''
+    patched, count = re.subn(r'(<Var name="sh"[^>]+/>\s*)', r'\1' + choices, patched, count=1)
+    if count != 1:
+        raise RuntimeError("Screen height variable not found in strongest-black lockstyle")
 
-	<!-- 系统快捷入口：右侧相机 -->
-	<Button name="lock_camera" x="#sw" y="#sh" w="186" h="150" align="right" alignV="bottom" alignChildren="true">
-		<Pressed>
-			<Rectangle x="0" y="0" w="186" h="150" fillColor="#ffffff" alpha="255*0.1" />
-		</Pressed>
-		<Image x="93" y="75" src="lock/ic_camera.png" align="center" alignV="center" />
-		<Triggers>
-			<Trigger action="up">
-				<IntentCommand action="android.intent.action.MAIN" package="com.android.camera" class="com.android.camera.Camera">
-					<Extra name="ShowCameraWhenLocked" type="boolean" expression="1" />
-					<Extra name="StartActivityWhenLocked" type="boolean" expression="1" />
-				</IntentCommand>
-			</Trigger>
-		</Triggers>
-	</Button>
-
-	'''
+    shortcut_block = '<!-- 锁屏快捷入口：由锁屏个性化设置分别选择左右动作 -->\n\t'
+    shortcut_block += '\n\t'.join(
+        lock_shortcut_button(side, kind)
+        for side in ("left", "right")
+        for kind in ("torch", "camera", "app")
+    ) + '\n\n\t'
     patched, count = re.subn(
         r"<!-- 音乐开关 -->.*?(?=<!-- 通知 -->)",
         shortcut_block,
@@ -388,7 +415,7 @@ def patch_lockstyle_manifest(payload: bytes) -> bytes:
 
 
 def patch_lockstyle_config(payload: bytes) -> bytes:
-    """Remove the source author's contact entries and expose only the requested QQ."""
+    """Expose per-side shortcut choices and retain only the requested contact."""
     root = ET.fromstring(payload)
     about = next((group for group in root.findall("Group") if group.get("text") == "关于我们"), None)
     if about is None:
@@ -403,9 +430,35 @@ def patch_lockstyle_config(payload: bytes) -> bytes:
         for child in list(normal):
             if child.tag == "AppPicker" and child.get("id") == "app_right":
                 normal.remove(child)
+            elif child.tag == "CheckBox" and child.get("id") == "music_v":
+                normal.remove(child)
             elif child.tag == "StringInput" and child.get("id") == "diy_text":
                 child.set("text", "锁屏签名")
                 child.set("default", "waiting for you")
+    shortcuts = ET.Element("Group", {"text": "锁屏左右快捷键"})
+    for side, label, default in (("left", "左侧", "1"), ("right", "右侧", "2")):
+        choice = ET.SubElement(
+            shortcuts,
+            "NumberChoice",
+            {
+                "text": f"{label}快捷键",
+                "summary": "在本主题内选择，不跟随系统锁屏设置",
+                "id": f"shortcut_{side}_mode",
+                "default": default,
+            },
+        )
+        for value, title in (("0", "关闭"), ("1", "手电筒"), ("2", "相机"), ("3", "自选应用（需解锁）")):
+            ET.SubElement(choice, "Item", {"value": value, "text": title})
+        ET.SubElement(
+            shortcuts,
+            "AppPicker",
+            {
+                "text": f"{label}自选应用",
+                "summary": "仅在上面选“自选应用”时使用；启动前需解锁",
+                "id": f"shortcut_{side}_app",
+            },
+        )
+    root.insert(1, shortcuts)
     ET.indent(root, space="\t")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
@@ -483,8 +536,9 @@ def patch_lockstyle(
         "preserved": ["signature", "notifications", "swipe unlock"],
         "designerContact": {"type": "QQ", "value": "363562671"},
         "shortcuts": {
-            "left": "HyperOS 4 explicit SystemUI torch toggle (read state, invert, send requested state)",
-            "right": "lockscreen camera",
+            "left": "configurable: off / torch (default) / camera / selected app",
+            "right": "configurable: off / torch / camera (default) / selected app",
+            "followsSystemSettings": False,
         },
         "signatureDefault": "waiting for you",
         "assetFiles": sorted(assets),
@@ -556,7 +610,7 @@ def description_xml() -> bytes:
         "内置方正启体字体。"
         "修复澎湃OS4桌面文件夹灰色背景、通知卡片圆角和桌面时钟天气读取。"
         "桌面壁纸改为纯黑。"
-        "锁屏左侧手电筒、右侧相机。"
+        "锁屏左右快捷键可在主题个性化设置里分别选择关闭、手电筒、相机或应用。"
     )
     xml = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <theme>
@@ -645,7 +699,7 @@ def build() -> tuple[Path, Path]:
                 }
             )
 
-        # The source desktop wallpaper is #0f0f0f; v10 uses true black instead.
+        # The source desktop wallpaper is #0f0f0f; keep the v10 true-black fix.
         desktop_wallpaper = solid_black_wallpaper(component_path(pure, "wallpaper"))
         lock_wallpaper = component_path(strongest, "lockscreen").read_bytes()
         add_bytes(mtz, "wallpaper/default_wallpaper.jpg", desktop_wallpaper)
