@@ -51,9 +51,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          release_flags=()
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then
+            release_flags+=(--prerelease)
+          fi
           gh release create "$GITHUB_REF_NAME" \
             build/*.mtz build/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
+            "${release_flags[@]}" \
             --title "纯黑混搭修复版 $GITHUB_REF_NAME" \
             --notes "Redmi K20 Pro / HyperOS 4 主题。主主题包和独立 4×2 天气时钟见附件；具体改动见 README。"

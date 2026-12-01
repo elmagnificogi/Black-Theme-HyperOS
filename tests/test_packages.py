@@ -11,7 +11,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v11.mtz"
+THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v12.mtz"
 WIDGET = BUILD / "XM-OS4-Black-Weather-Clock-4x2-v2.mtz"
 
 
@@ -28,18 +28,18 @@ class PackageTests(unittest.TestCase):
                 set(package.namelist()) & {
                     "description.xml", "clock_2x4", "com.miui.home", "icons",
                     "lockscreen", "com.android.systemui", "miui.systemui.plugin",
-                    "com.android.mms", "com.android.contacts", "fonts",
+                    "com.android.mms", "com.android.contacts", "fonts", "framework-res",
                 },
                 {
                     "description.xml", "clock_2x4", "com.miui.home", "icons",
                     "lockscreen", "com.android.systemui", "miui.systemui.plugin",
-                    "com.android.mms", "com.android.contacts", "fonts",
+                    "com.android.mms", "com.android.contacts", "fonts", "framework-res",
                 },
             )
             description = ET.fromstring(package.read("description.xml"))
             self.assertEqual(description.findtext("author"), "elmagnifico")
             self.assertEqual(description.findtext("designer"), "elmagnifico")
-            self.assertEqual(description.findtext("version"), "11.0")
+            self.assertEqual(description.findtext("version"), "12.0")
             self.assertIn(package.read("fonts")[:4], {b"\x00\x01\x00\x00", b"OTTO", b"true"})
             self.assertNotIn("rights", " ".join(package.namelist()))
 
@@ -65,10 +65,15 @@ class PackageTests(unittest.TestCase):
                 self.assertIn("content://weather/weatherData/4/1", manifest)
                 self.assertIn("content://weather/realtimeLocalWeatherData/4/1", manifest)
             with zipfile.ZipFile(io.BytesIO(package.read("com.android.systemui"))) as systemui:
-                values = systemui.read("theme_values.xml").decode("utf-8")
-                self.assertIn("notification_corner_radius", values)
-                self.assertIn("10dp", values)
+                values = ET.fromstring(systemui.read("theme_values.xml"))
+                self.assertEqual(values.find("dimen[@name='notification_corner_radius']").text, "10dp")
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_light']").text, "#ff4d4d4d")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_light']").text, "#ff656565")
                 self.assertIn("res/drawable-xxhdpi/notification_item_bg.9.png", systemui.namelist())
+            with zipfile.ZipFile(io.BytesIO(package.read("framework-res"))) as framework:
+                values = ET.fromstring(framework.read("theme_values.xml"))
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_current']").text, "#ff4d4d4d")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_current']").text, "#ff656565")
 
     def test_lockscreen_shortcuts_and_contact(self) -> None:
         with zipfile.ZipFile(THEME) as package:
