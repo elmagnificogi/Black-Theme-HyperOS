@@ -67,13 +67,18 @@ class PackageTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(package.read("com.android.systemui"))) as systemui:
                 values = ET.fromstring(systemui.read("theme_values.xml"))
                 self.assertEqual(values.find("dimen[@name='notification_corner_radius']").text, "10dp")
-                self.assertEqual(values.find("color[@name='notification_primary_text_color_light']").text, "#ff4d4d4d")
-                self.assertEqual(values.find("color[@name='notification_secondary_text_color_light']").text, "#ff656565")
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_light']").text, "#ff363636")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_light']").text, "#ff555555")
+                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "13sp")
+                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "13sp")
                 self.assertIn("res/drawable-xxhdpi/notification_item_bg.9.png", systemui.namelist())
             with zipfile.ZipFile(io.BytesIO(package.read("framework-res"))) as framework:
                 values = ET.fromstring(framework.read("theme_values.xml"))
-                self.assertEqual(values.find("color[@name='notification_primary_text_color_current']").text, "#ff4d4d4d")
-                self.assertEqual(values.find("color[@name='notification_secondary_text_color_current']").text, "#ff656565")
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_current']").text, "#ff363636")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_current']").text, "#ff555555")
+                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "13sp")
+                self.assertEqual(values.find("dimen[@name='notification_big_title_text_size']").text, "13sp")
+                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "13sp")
 
     def test_lockscreen_shortcuts_and_contact(self) -> None:
         with zipfile.ZipFile(THEME) as package:

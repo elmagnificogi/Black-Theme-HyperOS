@@ -6,13 +6,11 @@ Redmi K20 Pro 从 MIUI 12 换到澎湃 OS 4 后，原来混搭的纯黑主题有
 
 ## 下载和使用
 
-到 [Releases](https://github.com/elmagnificogi/Black-Theme-HyperOS/releases) 下载 `XM-OS4-Black-Mix-AllFixes-v11.mtz`，用手机主题管理器的本地导入功能导入、应用。主题内已经包含方正启体，应用前如果有自己改过的混搭设置，先备份一下。
-
-`v12-rc1` 是通知文字灰度测试包，还没在手机上确认效果。想试这一处改动，可以从 [v12-rc1 预发布版](https://github.com/elmagnificogi/Black-Theme-HyperOS/releases/tag/v12-rc1) 下载 `XM-OS4-Black-Mix-AllFixes-v12.mtz`。它只给下拉通知标题、正文补了深灰色资源，其他内容沿用 v11；如果文字颜色没变化，说明 OS 4 没从这些资源取色。
+到 [Releases](https://github.com/elmagnificogi/Black-Theme-HyperOS/releases) 下载 `XM-OS4-Black-Mix-AllFixes-v12.mtz`，用手机主题管理器的本地导入功能导入、应用。主题内已经包含方正启体，应用前如果有自己改过的混搭设置，先备份一下。
 
 主包带有 `clock_2x4` 时钟组件，但重新应用主题不会把已删掉的时钟自动放回桌面。找不到时，可以另外导入 Release 里的 `XM-OS4-Black-Weather-Clock-4x2-v2.mtz`，再从小部件列表手动添加 4×2 时钟。OS 4 可能把它放在「安卓小组件」里，不一定出现在主题小部件的第一页。天气和地区要先打开系统天气 App、同意协议并给它位置权限，否则时钟没有数据可读。
 
-v9 在 Redmi K20 Pro 的澎湃 OS 4 上对照过效果。v10 改了桌面壁纸；v11 增加锁屏左右快捷键选择，这两版的新改动还需要上手机确认。别的机型、系统版本不保证完全一样。
+v9 在 Redmi K20 Pro 的澎湃 OS 4 上对照过效果。v10 改了桌面壁纸，v11 增加锁屏左右快捷键选择。v12 参考 MIUI 12 的截图收了通知文字的字号。别的机型、系统版本不保证完全一样。
 
 ## 包里是什么
 
@@ -34,7 +32,7 @@ v9 在 Redmi K20 Pro 的澎湃 OS 4 上对照过效果。v10 改了桌面壁纸�
 
 通知栏沿用「至美 简约」的内容，补了 `notification_corner_radius=10dp` 等值，还从「纯黑」取了两张通知背景 `.9.png`。手机上通知卡片的形状已经正常。
 
-v12-rc1 试着把通知标题改成 `#4D4D4D`，正文改成 `#656565`。对应的资源同时写入 `com.android.systemui` 和 `framework-res`，没有改方正启体字体文件，也没有改字号、字重。具体有没有被这台 OS 4 的 SystemUI 读取，要看上机结果。
+v12 先用红蓝两色测试，确认 4.0.0.16 上普通通知的主行和正文能分别取色；合并通知不一定按第一行标题、后面正文来排。再把同一条通知的标题设成 `12sp` 对照，字宽从约 143 像素缩到 115 像素，确认标题字号也能改。正式包把标题、正文设为 `13sp`，颜色分别为 `#363636`、`#555555`，资源同时写入 `com.android.systemui` 和 `framework-res`。这个字号按 MIUI 12 截图的比例估算，正文的最终效果还没有上机复核；字体文件和字重没有改。
 
 桌面时钟改用 OS 4 上还能读到的天气地址：`content://weather/weatherData/4/1` 取天气和温度，`content://weather/realtimeLocalWeatherData/4/1` 取 `city_name`。没有天气数据时先隐藏这一行，不再显示假的 `0°C`。v9 的地区和温度都已在手机上验证。
 
@@ -53,6 +51,6 @@ python -m unittest discover -s tests -v
 
 生成文件在 `build/`。`tools/build_theme.py` 负责合并组件、改 XML、文件夹底图和桌面壁纸；`tools/build_standalone_clock_widget.py` 生成独立 4×2 时钟。两个脚本都会检查外层 MTZ 和内部组件 ZIP，测试还会检查作者、壁纸像素、天气地址、通知圆角、锁屏按钮等关键内容。
 
-想调整样式，先从这几处找：`FOLDER_FIXES` 是文件夹底图；`NOTIFICATION_DIMENS` 和 `patch_statusbar()` 是通知；`patch_clock_manifest()` 是桌面天气；`patch_lockstyle_manifest()`、`patch_lockstyle_config()` 是锁屏。改完重新运行构建脚本，再上手机看实际效果。MAML 标签可以查[小米主题设计师文档](https://zhuti.designer.xiaomi.com/docs/grammar/index.html)，但文档里的示例不等于 OS 4 每个接口都能用。
+想调整样式，先从这几处找：`FOLDER_FIXES` 是文件夹底图；`NOTIFICATION_DIMENS` 是通知卡片圆角，`NOTIFICATION_TEXT_COLORS` 和 `NOTIFICATION_TEXT_SIZES` 是文字颜色、字号；`patch_clock_manifest()` 是桌面天气；`patch_lockstyle_manifest()`、`patch_lockstyle_config()` 是锁屏。改完重新运行构建脚本，再上手机看实际效果。MAML 标签可以查[小米主题设计师文档](https://zhuti.designer.xiaomi.com/docs/grammar/index.html)，但文档里的示例不等于 OS 4 每个接口都能用。
 
 推送到 `main` 或发 PR 时，GitHub Actions 会在 Linux 上重新打包并运行测试，产物可以从 Actions 下载；推送 `v*` 标签时，同一套构建结果会附到 Release。`build/`、旧测试包、手机主题缓存和分析日志都不提交。素材的公开再分发已经过授权；本仓库没有给上游素材另加统一许可证。

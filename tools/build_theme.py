@@ -93,13 +93,24 @@ NOTIFICATION_ASSETS = (
     "res/drawable-xxhdpi/notification_heads_up_bg.9.png",
 )
 
-# Test whether HyperOS 4 still reads these notification-specific Android/SystemUI
-# colors.  This only changes contrast; it does not change font weight or size.
+# On the user's HyperOS 4.0.0.16 build, the primary/secondary colors map to
+# ordinary notification title/body text.  Grouped notifications can use the
+# primary style for several lines, so these are not per-line overrides.
 NOTIFICATION_TEXT_COLORS = {
-    "notification_primary_text_color_light": "#ff4d4d4d",
-    "notification_primary_text_color_current": "#ff4d4d4d",
-    "notification_secondary_text_color_light": "#ff656565",
-    "notification_secondary_text_color_current": "#ff656565",
+    "notification_primary_text_color_light": "#ff363636",
+    "notification_primary_text_color_current": "#ff363636",
+    "notification_secondary_text_color_light": "#ff555555",
+    "notification_secondary_text_color_current": "#ff555555",
+}
+
+# The title size was confirmed on the same phone: 12sp reduced the same title
+# from about 143 to 115 screenshot pixels.  13sp is close to the MIUI 12
+# reference after scaling both screenshots to the same resolution.  The body
+# size is selected from the same reference, but has not been phone-verified.
+NOTIFICATION_TEXT_SIZES = {
+    "notification_title_text_size": "13sp",
+    "notification_big_title_text_size": "13sp",
+    "notification_text_size": "13sp",
 }
 
 WEATHER_DATA_URI = "content://weather/weatherData/4/1"
@@ -181,7 +192,7 @@ def patch_theme_values(payload: bytes) -> bytes:
         for element in root.findall("dimen")
         if element.get("name")
     }
-    for name, value in NOTIFICATION_DIMENS.items():
+    for name, value in {**NOTIFICATION_DIMENS, **NOTIFICATION_TEXT_SIZES}.items():
         element = existing.get(name)
         if element is None:
             element = ET.SubElement(root, "dimen", {"name": name})
@@ -239,6 +250,7 @@ def patch_statusbar(source: Path, shape_source: Path) -> tuple[bytes, dict]:
 
     return output.getvalue(), {
         "dimensions": NOTIFICATION_DIMENS,
+        "textSizes": NOTIFICATION_TEXT_SIZES,
         "textColors": NOTIFICATION_TEXT_COLORS,
         "patchedXml": patched_xml,
         "assets": copied_assets,
@@ -247,10 +259,12 @@ def patch_statusbar(source: Path, shape_source: Path) -> tuple[bytes, dict]:
 
 
 def notification_framework_module() -> bytes:
-    """Place Android-owned notification text colors in framework-res as well."""
+    """Place Android-owned notification text colors and sizes in framework-res."""
     root = ET.Element("MIUI_Theme_Values", {"template": "LightTemplate"})
     for name, value in NOTIFICATION_TEXT_COLORS.items():
         ET.SubElement(root, "color", {"name": name}).text = value
+    for name, value in NOTIFICATION_TEXT_SIZES.items():
+        ET.SubElement(root, "dimen", {"name": name}).text = value
     ET.indent(root, space="  ")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -643,7 +657,7 @@ def description_xml() -> bytes:
         "修复澎湃OS4桌面文件夹灰色背景、通知卡片圆角和桌面时钟天气读取。"
         "桌面壁纸改为纯黑。"
         "锁屏左右快捷键可在主题个性化设置里分别选择关闭、手电筒、相机或应用。"
-        "通知标题和正文改为深灰色，以便测试澎湃OS4对通知文字颜色的主题覆盖。"
+        "通知标题和正文的颜色、字号参考MIUI12调整。"
     )
     xml = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <theme>
@@ -737,8 +751,8 @@ def build() -> tuple[Path, Path]:
         components.append(
             {
                 "packageName": "framework-res",
-                "resourceCode": "notification_text_colors",
-                "sourceTheme": "本主题的通知文字灰度测试",
+                "resourceCode": "notification_text_style",
+                "sourceTheme": "本主题的通知文字样式调整",
                 "sourceFile": "tools/build_theme.py",
                 "bytes": len(framework_payload),
                 "sha256": hashlib.sha256(framework_payload).hexdigest(),
