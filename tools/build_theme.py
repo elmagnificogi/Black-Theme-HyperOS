@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 DIST = ROOT / "build"
 
-VERSION = 12
+VERSION = 18
 OUTPUT_NAME = f"XM-OS4-Black-Mix-AllFixes-v{VERSION}.mtz"
 TITLE = f"XM OS4 纯黑混搭修复版 v{VERSION}"
 AUTHOR = "elmagnifico"
@@ -93,24 +94,54 @@ NOTIFICATION_ASSETS = (
     "res/drawable-xxhdpi/notification_heads_up_bg.9.png",
 )
 
+# The v12 backgrounds were white at 229/242 alpha.  Against the black shade,
+# the ordinary card became #e8e8e8; the MIUI 12 reference is about #f7f7f7.
+# Make the card fill opaque so the shade/wallpaper no longer changes its color.
+NOTIFICATION_CARD_RGB = (247, 247, 247)
+NOTIFICATION_BACKGROUND_COLORS = {
+    "notification_bg_color": "#fff7f7f7",
+    "notification_material_background_color": "#fff7f7f7",
+    "notification_material_background_dimmed_color": "#fff7f7f7",
+}
+QS_PANEL_COLORS = {"qs_panel_background_color": "#fff7f7f7"}
+
 # On the user's HyperOS 4.0.0.16 build, the primary/secondary colors map to
 # ordinary notification title/body text.  Grouped notifications can use the
-# primary style for several lines, so these are not per-line overrides.
+# primary style for several lines, so these are not per-line overrides.  The
+# screenshot's quick-settings labels and v15 notification text both have a
+# dark-pixel core near #4a4a4a, but the larger/heavier notification glyphs look
+# darker.  The "set plan" footer is near #929292.  Use an intermediate gray to
+# bring their perceived darkness closer while keeping small text readable.
+# This only changes color, not the actual font weight.
 NOTIFICATION_TEXT_COLORS = {
-    "notification_primary_text_color_light": "#ff363636",
-    "notification_primary_text_color_current": "#ff363636",
-    "notification_secondary_text_color_light": "#ff555555",
-    "notification_secondary_text_color_current": "#ff555555",
+    "notification_primary_text_color_light": "#ff707070",
+    "notification_primary_text_color_current": "#ff707070",
+    "notification_secondary_text_color_light": "#ff707070",
+    "notification_secondary_text_color_current": "#ff707070",
 }
 
-# The title size was confirmed on the same phone: 12sp reduced the same title
-# from about 143 to 115 screenshot pixels.  13sp is close to the MIUI 12
-# reference after scaling both screenshots to the same resolution.  The body
-# size is selected from the same reference, but has not been phone-verified.
+# The lockstyle draws its own notification card (#222222).  Its inherited
+# content color (#555555) is too dark on that card; shade text uses a separate
+# SystemUI/framework path and should not be changed here.
+LOCKSCREEN_NOTIFICATION_BODY_COLOR = "#bdbdbd"
+
+# The v12 13sp title measured only ~30 screenshot pixels, whereas the MIUI 12
+# reference title is ~40.  The body was ~39 versus ~35 in the old screenshot.
+# Title sizing is phone-confirmed; body sizing is not (the QQ body appeared
+# unchanged across earlier size probes), so the latter is only a best effort.
 NOTIFICATION_TEXT_SIZES = {
-    "notification_title_text_size": "13sp",
-    "notification_big_title_text_size": "13sp",
-    "notification_text_size": "13sp",
+    "notification_title_text_size": "16sp",
+    "notification_big_title_text_size": "16sp",
+    "notification_text_size": "12sp",
+}
+
+# The selected statusbar plugin supplies the blue active QS circles.  These
+# three resource names already exist in its theme_values.xml and can be
+# changed without replacing the plugin layout or icon assets.
+QS_ACTIVE_COLORS = {
+    "qs_enabled_color": "#ff000000",
+    "qs_card_enabled_color": "#ff000000",
+    "qs_card_cellular_color": "#ff000000",
 }
 
 WEATHER_DATA_URI = "content://weather/weatherData/4/1"
@@ -138,6 +169,48 @@ def nearly_transparent_png(size: tuple[int, int]) -> bytes:
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     return output.getvalue()
+
+
+def notification_card_png(payload: bytes) -> bytes:
+    """Recolor a nine-patch card without losing its anti-aliased silhouette."""
+    with Image.open(io.BytesIO(payload)) as source:
+        image = source.convert("RGBA")
+    alpha = image.getchannel("A")
+    maximum = alpha.getextrema()[1]
+    if maximum == 0:
+        raise RuntimeError("Empty notification card background")
+    scaled_alpha = alpha.point(lambda value: min(255, round(value * 255 / maximum)))
+    recolored = Image.new("RGBA", image.size, (*NOTIFICATION_CARD_RGB, 0))
+    recolored.putalpha(scaled_alpha)
+    output = io.BytesIO()
+    recolored.save(output, format="PNG", optimize=True)
+    encoded = output.getvalue()
+
+    # These source .9.png files are compiled Android nine-patches.  Pillow
+    # discards the npOl/npTc chunks when saving, which would break stretching.
+    def chunks(png: bytes) -> list[tuple[bytes, bytes, int]]:
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Invalid PNG signature")
+        result = []
+        offset = 8
+        while offset + 12 <= len(png):
+            length = struct.unpack_from(">I", png, offset)[0]
+            end = offset + 12 + length
+            if end > len(png):
+                raise RuntimeError("Truncated PNG chunk")
+            kind = png[offset + 4 : offset + 8]
+            result.append((kind, png[offset:end], end))
+            offset = end
+            if kind == b"IEND":
+                break
+        return result
+
+    original_chunks = chunks(payload)
+    nine_patch_chunks = [raw for kind, raw, _ in original_chunks if kind in {b"npOl", b"npTc"}]
+    if not {b"npOl", b"npTc"}.issubset({kind for kind, _, _ in original_chunks}):
+        raise RuntimeError("Missing compiled nine-patch metadata")
+    ihdr_end = chunks(encoded)[0][2]
+    return encoded[:ihdr_end] + b"".join(nine_patch_chunks) + encoded[ihdr_end:]
 
 
 def solid_black_wallpaper(source: Path) -> bytes:
@@ -202,7 +275,7 @@ def patch_theme_values(payload: bytes) -> bytes:
         for element in root.findall("color")
         if element.get("name")
     }
-    for name, value in NOTIFICATION_TEXT_COLORS.items():
+    for name, value in {**NOTIFICATION_BACKGROUND_COLORS, **NOTIFICATION_TEXT_COLORS, **QS_PANEL_COLORS}.items():
         element = existing_colors.get(name)
         if element is None:
             element = ET.SubElement(root, "color", {"name": name})
@@ -218,7 +291,9 @@ def patch_statusbar(source: Path, shape_source: Path) -> tuple[bytes, dict]:
     copied_assets: list[dict] = []
 
     with zipfile.ZipFile(shape_source, "r") as shapes:
-        asset_payloads = {name: shapes.read(name) for name in NOTIFICATION_ASSETS}
+        asset_payloads = {
+            name: notification_card_png(shapes.read(name)) for name in NOTIFICATION_ASSETS
+        }
 
     with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(
         output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
@@ -250,6 +325,9 @@ def patch_statusbar(source: Path, shape_source: Path) -> tuple[bytes, dict]:
 
     return output.getvalue(), {
         "dimensions": NOTIFICATION_DIMENS,
+        "cardColor": "#f7f7f7",
+        "backgroundColors": NOTIFICATION_BACKGROUND_COLORS,
+        "quickSettingsPanelColors": QS_PANEL_COLORS,
         "textSizes": NOTIFICATION_TEXT_SIZES,
         "textColors": NOTIFICATION_TEXT_COLORS,
         "patchedXml": patched_xml,
@@ -261,7 +339,7 @@ def patch_statusbar(source: Path, shape_source: Path) -> tuple[bytes, dict]:
 def notification_framework_module() -> bytes:
     """Place Android-owned notification text colors and sizes in framework-res."""
     root = ET.Element("MIUI_Theme_Values", {"template": "LightTemplate"})
-    for name, value in NOTIFICATION_TEXT_COLORS.items():
+    for name, value in {**NOTIFICATION_BACKGROUND_COLORS, **NOTIFICATION_TEXT_COLORS}.items():
         ET.SubElement(root, "color", {"name": name}).text = value
     for name, value in NOTIFICATION_TEXT_SIZES.items():
         ET.SubElement(root, "dimen", {"name": name}).text = value
@@ -270,6 +348,34 @@ def notification_framework_module() -> bytes:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("theme_values.xml", ET.tostring(root, encoding="utf-8", xml_declaration=True))
     return output.getvalue()
+
+
+def patch_quick_settings(source: Path) -> tuple[bytes, dict]:
+    """Retint the selected statusbar plugin's active circles to MIUI 12 black."""
+    output = io.BytesIO()
+    patched_xml: list[str] = []
+    with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(
+        output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as patched:
+        for entry in original.infolist():
+            if entry.is_dir():
+                patched.writestr(entry, b"")
+                continue
+            payload = original.read(entry.filename)
+            if entry.filename in {"theme_values.xml", "nightmode/theme_values.xml"}:
+                root = ET.fromstring(payload)
+                colors = {node.get("name"): node for node in root.findall("color")}
+                for name, value in QS_ACTIVE_COLORS.items():
+                    if name not in colors:
+                        raise RuntimeError(f"Selected QS plugin lacks {name}")
+                    colors[name].text = value
+                ET.indent(root, space="  ")
+                payload = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
+                patched_xml.append(entry.filename)
+            patched.writestr(entry.filename, payload)
+    if "theme_values.xml" not in patched_xml:
+        raise RuntimeError("Selected QS plugin has no theme_values.xml")
+    return output.getvalue(), {"activeColors": QS_ACTIVE_COLORS, "patchedXml": patched_xml}
 
 
 def patch_clock_manifest(payload: bytes) -> bytes:
@@ -406,11 +512,11 @@ def lock_shortcut_button(side: str, kind: str) -> str:
 
 
 def patch_lockstyle_manifest(payload: bytes) -> bytes:
-    """Replace only the strongest-black clock block with the current image clock."""
+    """Use the default text face for the lock clock and keep the mixed layout."""
     text = payload.decode("utf-8")
-    clock_block = '''<!-- 时钟：沿用当前纯黑主题的图片数字 -->
+    clock_block = '''<!-- 时钟：文字显示，不指定 fontFamily，和日期共用默认字体 -->
 	<Group visibility="not(#music.visibility)" >
-		<Time x="#sw/2" y="310" align="center" space="18" src="time3/time.png" />
+		<DateTime name="lock_clock" x="#sw/2" y="355" align="center" alignV="center" size="150" color="#ffffff" formatExp="ifelse(#time_format,'HH:mm','hh:mm')" />
 		<DateTime x="#sw/2" y="520" align="center" alignV="center" size="42" color="#ffffff" format="M月d日  EEEE" />
 	</Group>
 	'''
@@ -455,6 +561,15 @@ def patch_lockstyle_manifest(payload: bytes) -> bytes:
     )
     if count != 1:
         raise RuntimeError("Legacy music/camera shortcut block not found")
+
+    patched, count = re.subn(
+        r'(<Text\b(?=[^>]*\bname="notification_content")[^>]*\bcolor=")#555555(")',
+        rf'\g<1>{LOCKSCREEN_NOTIFICATION_BODY_COLOR}\g<2>',
+        patched,
+        count=1,
+    )
+    if count != 1:
+        raise RuntimeError("Dark lockscreen notification content color not found")
 
     patched = re.sub(r"\s*<!--\s*联系邮箱：.*?-->\s*", "\n", patched, count=1)
     return patched.encode("utf-8")
@@ -528,20 +643,11 @@ def flashlight_icon_payload(source: Path) -> bytes:
 
 
 def patch_lockstyle(
-    source: Path, clock_asset_source: Path, shortcut_asset_source: Path
+    source: Path, shortcut_asset_source: Path
 ) -> tuple[bytes, dict]:
-    """Keep the strongest-black layout and transplant the current clock sprites."""
+    """Keep the strongest-black layout with a system-face text clock."""
     output = io.BytesIO()
-    with zipfile.ZipFile(clock_asset_source, "r") as clock_zip:
-        assets = {
-            entry.filename: clock_zip.read(entry.filename)
-            for entry in clock_zip.infolist()
-            if not entry.is_dir()
-            and entry.filename.startswith("advance/time3/")
-        }
-    assets["advance/lock/ic_flashlight.png"] = flashlight_icon_payload(shortcut_asset_source)
-    if not any(name.startswith("advance/time3/") for name in assets):
-        raise RuntimeError(f"No advance/time3 assets in {clock_asset_source}")
+    assets = {"advance/lock/ic_flashlight.png": flashlight_icon_payload(shortcut_asset_source)}
 
     manifest_patched = False
     config_patched = False
@@ -575,11 +681,12 @@ def patch_lockstyle(
         raise RuntimeError(f"advance/config.xml not found in {source}")
     return output.getvalue(), {
         "layoutSource": "地表最强 纯黑 / 库克船长",
-        "clockAssetSource": "纯黑 / 魔鬼肌肉人",
+        "clockSource": "MAML DateTime using the default system typeface",
         "shortcutAssetSource": "纯黑 / Arctic",
-        "clock": "horizontal image digits (time3), centered at y=310",
+        "clock": "horizontal text, centered at y=355, 150px, system 12/24-hour format",
         "date": "M月d日  EEEE, centered at y=520",
-        "preserved": ["signature", "notifications", "swipe unlock"],
+        "preserved": ["signature", "notification layout and behavior", "swipe unlock"],
+        "notificationBodyColor": LOCKSCREEN_NOTIFICATION_BODY_COLOR,
         "designerContact": {"type": "QQ", "value": "363562671"},
         "shortcuts": {
             "left": "configurable: off / torch (default) / camera / selected app",
@@ -592,9 +699,9 @@ def patch_lockstyle(
 
 
 def render_lock_preview(
-    base_theme: dict, clock_asset_source: Path, shortcut_asset_source: Path
+    base_theme: dict, shortcut_asset_source: Path
 ) -> bytes:
-    """Render the confirmed lock-screen composition using the real clock sprites."""
+    """Render a static preview with the bundled font; the phone draws live text."""
     base_path = ASSETS / base_theme["localId"] / "preview" / "preview_lockscreen_0.jpg"
     with Image.open(base_path) as source:
         preview = source.convert("RGB")
@@ -603,23 +710,10 @@ def render_lock_preview(
     draw = ImageDraw.Draw(preview)
     draw.rectangle((180, 110, 900, 715), fill=(0, 0, 0))
 
-    digit_names = ["time_0.png", "time_2.png", "time_dot.png", "time_3.png", "time_6.png"]
-    digits: list[Image.Image] = []
-    with zipfile.ZipFile(clock_asset_source, "r") as clock_zip:
-        for name in digit_names:
-            payload = clock_zip.read(f"advance/time3/{name}")
-            with Image.open(io.BytesIO(payload)) as digit:
-                digits.append(digit.convert("RGBA"))
-
-    spacing = 18
-    clock_width = sum(digit.width for digit in digits) + spacing * (len(digits) - 1)
-    x = (preview.width - clock_width) // 2
-    y = 310
-    for digit in digits:
-        preview.paste(digit, (x, y), digit)
-        x += digit.width + spacing
-
     font_path = component_path(load_theme(*FONT_THEME), "fonts")
+    clock_font = ImageFont.truetype(str(font_path), 150)
+    draw.text((preview.width / 2, 355), "02:36", font=clock_font,
+              anchor="mm", fill=(255, 255, 255))
     font = ImageFont.truetype(str(font_path), 42)
     date_text = "2月24日  星期日"
     box = draw.textbbox((0, 0), date_text, font=font)
@@ -651,13 +745,13 @@ def render_lock_preview(
 
 def description_xml() -> bytes:
     description = (
-        "按当前混搭组合制作：桌面、图标来自纯黑；锁屏布局来自地表最强 纯黑，时钟沿用当前纯黑；"
+        "按当前混搭组合制作：桌面、图标来自纯黑；锁屏布局来自地表最强 纯黑，时钟改用文字；"
         "通知栏、短信、拨号联系人来自至美 简约。"
         "内置方正启体字体。"
         "修复澎湃OS4桌面文件夹灰色背景、通知卡片圆角和桌面时钟天气读取。"
         "桌面壁纸改为纯黑。"
         "锁屏左右快捷键可在主题个性化设置里分别选择关闭、手电筒、相机或应用。"
-        "通知标题和正文的颜色、字号参考MIUI12调整。"
+        "通知卡片近白色底、文字层次和快捷开关颜色参考MIUI12调整。"
     )
     xml = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <theme>
@@ -701,11 +795,11 @@ def build() -> tuple[Path, Path]:
     components: list[dict] = []
     icon_report: dict = {}
     notification_report: dict = {}
+    quick_settings_report: dict = {}
     clock_report: dict = {}
     lockstyle_report: dict = {}
     lock_preview = render_lock_preview(
         strongest,
-        component_path(pure, "lockstyle"),
         component_path(clock_style, "lockstyle"),
     )
     lock_preview_path = DIST / f"{Path(OUTPUT_NAME).stem}.lockscreen-preview.jpg"
@@ -726,10 +820,11 @@ def build() -> tuple[Path, Path]:
                 payload, notification_report = patch_statusbar(
                     source, component_path(pure, "statusbar")
                 )
+            elif resource_code == "miui.systemui.plugin":
+                payload, quick_settings_report = patch_quick_settings(source)
             elif resource_code == "lockstyle":
                 payload, lockstyle_report = patch_lockstyle(
                     source,
-                    component_path(pure, "lockstyle"),
                     component_path(clock_style, "lockstyle"),
                 )
             else:
@@ -814,6 +909,7 @@ def build() -> tuple[Path, Path]:
         "components": components,
         "folderFix": icon_report,
         "notificationRadiusFix": notification_report,
+        "quickSettingsStyle": quick_settings_report,
         "clockWeatherFix": clock_report,
         "lockstyleMix": lockstyle_report,
         "lockscreenPreview": lock_preview_path.name,

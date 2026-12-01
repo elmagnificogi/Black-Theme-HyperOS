@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import struct
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -11,8 +12,21 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v12.mtz"
+THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v18.mtz"
 WIDGET = BUILD / "XM-OS4-Black-Weather-Clock-4x2-v2.mtz"
+
+
+def png_chunk_types(payload: bytes) -> list[bytes]:
+    kinds = []
+    offset = 8
+    while offset + 12 <= len(payload):
+        length = struct.unpack_from(">I", payload, offset)[0]
+        kind = payload[offset + 4 : offset + 8]
+        kinds.append(kind)
+        offset += length + 12
+        if kind == b"IEND":
+            break
+    return kinds
 
 
 class PackageTests(unittest.TestCase):
@@ -39,7 +53,7 @@ class PackageTests(unittest.TestCase):
             description = ET.fromstring(package.read("description.xml"))
             self.assertEqual(description.findtext("author"), "elmagnifico")
             self.assertEqual(description.findtext("designer"), "elmagnifico")
-            self.assertEqual(description.findtext("version"), "12.0")
+            self.assertEqual(description.findtext("version"), "18.0")
             self.assertIn(package.read("fonts")[:4], {b"\x00\x01\x00\x00", b"OTTO", b"true"})
             self.assertNotIn("rights", " ".join(package.namelist()))
 
@@ -67,24 +81,52 @@ class PackageTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(package.read("com.android.systemui"))) as systemui:
                 values = ET.fromstring(systemui.read("theme_values.xml"))
                 self.assertEqual(values.find("dimen[@name='notification_corner_radius']").text, "10dp")
-                self.assertEqual(values.find("color[@name='notification_primary_text_color_light']").text, "#ff363636")
-                self.assertEqual(values.find("color[@name='notification_secondary_text_color_light']").text, "#ff555555")
-                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "13sp")
-                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "13sp")
-                self.assertIn("res/drawable-xxhdpi/notification_item_bg.9.png", systemui.namelist())
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_light']").text, "#ff707070")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_light']").text, "#ff707070")
+                self.assertEqual(values.find("color[@name='notification_bg_color']").text, "#fff7f7f7")
+                self.assertEqual(values.find("color[@name='qs_panel_background_color']").text, "#fff7f7f7")
+                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "16sp")
+                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "12sp")
+                for name in (
+                    "res/drawable-xxhdpi/notification_item_bg.9.png",
+                    "res/drawable-xxhdpi/notification_heads_up_bg.9.png",
+                ):
+                    payload = systemui.read(name)
+                    self.assertEqual(png_chunk_types(payload), [b"IHDR", b"npOl", b"npTc", b"IDAT", b"IEND"])
+                    with Image.open(io.BytesIO(payload)) as background:
+                        self.assertEqual(background.getpixel((150, 70)), (247, 247, 247, 255))
+                        self.assertEqual(background.getpixel((0, 0))[3], 0)
             with zipfile.ZipFile(io.BytesIO(package.read("framework-res"))) as framework:
                 values = ET.fromstring(framework.read("theme_values.xml"))
-                self.assertEqual(values.find("color[@name='notification_primary_text_color_current']").text, "#ff363636")
-                self.assertEqual(values.find("color[@name='notification_secondary_text_color_current']").text, "#ff555555")
-                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "13sp")
-                self.assertEqual(values.find("dimen[@name='notification_big_title_text_size']").text, "13sp")
-                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "13sp")
+                self.assertEqual(values.find("color[@name='notification_primary_text_color_current']").text, "#ff707070")
+                self.assertEqual(values.find("color[@name='notification_secondary_text_color_current']").text, "#ff707070")
+                self.assertEqual(values.find("color[@name='notification_bg_color']").text, "#fff7f7f7")
+                self.assertEqual(values.find("dimen[@name='notification_title_text_size']").text, "16sp")
+                self.assertEqual(values.find("dimen[@name='notification_big_title_text_size']").text, "16sp")
+                self.assertEqual(values.find("dimen[@name='notification_text_size']").text, "12sp")
+            with zipfile.ZipFile(io.BytesIO(package.read("miui.systemui.plugin"))) as plugin:
+                values = ET.fromstring(plugin.read("theme_values.xml"))
+                for name in ("qs_enabled_color", "qs_card_enabled_color", "qs_card_cellular_color"):
+                    self.assertEqual(values.find(f"color[@name='{name}']").text, "#ff000000")
 
     def test_lockscreen_shortcuts_and_contact(self) -> None:
         with zipfile.ZipFile(THEME) as package:
             with zipfile.ZipFile(io.BytesIO(package.read("lockscreen"))) as lockscreen:
                 manifest = ET.fromstring(lockscreen.read("advance/manifest.xml"))
                 config = ET.fromstring(lockscreen.read("advance/config.xml"))
+                clock = manifest.find(".//DateTime[@name='lock_clock']")
+                self.assertIsNotNone(clock)
+                self.assertEqual(clock.get("formatExp"), "ifelse(#time_format,'HH:mm','hh:mm')")
+                self.assertIsNone(clock.get("fontFamily"))
+                self.assertIsNone(manifest.find(".//Time"))
+                self.assertFalse(any(name.startswith("advance/time3/") for name in lockscreen.namelist()))
+                notice = manifest.find("Group[@name='notice']/List[@name='notification_list']")
+                self.assertIsNotNone(notice)
+                card = notice.find("Item/Button/Normal/Rectangle")
+                self.assertEqual(card.get("fillColor"), "#222222")
+                self.assertEqual(notice.find(".//Text[@name='notification_title']").get("color"), "#ffffff")
+                self.assertEqual(notice.find(".//Text[@name='notification_content']").get("color"), "#bdbdbd")
+                self.assertEqual(notice.find(".//Text[@name='notification_time']").get("color"), "#ffffff")
                 groups = {group.get("text"): group for group in config.findall("Group")}
                 self.assertIn("锁屏左右快捷键", groups)
                 shortcuts = groups["锁屏左右快捷键"]
