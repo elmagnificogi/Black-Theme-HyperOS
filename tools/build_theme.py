@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 DIST = ROOT / "build"
 
-VERSION = 18
+VERSION = 19
 OUTPUT_NAME = f"XM-OS4-Black-Mix-AllFixes-v{VERSION}.mtz"
 TITLE = f"XM OS4 纯黑混搭修复版 v{VERSION}"
 AUTHOR = "elmagnifico"
@@ -124,6 +124,11 @@ NOTIFICATION_TEXT_COLORS = {
 # content color (#555555) is too dark on that card; shade text uses a separate
 # SystemUI/framework path and should not be changed here.
 LOCKSCREEN_NOTIFICATION_BODY_COLOR = "#bdbdbd"
+
+# A single list is shared by the include and exclude modes. Zero also covers
+# first use on devices that haven't written the lockscreen settings yet.
+MUSIC_MODES = ("仅指定应用", "全部应用", "排除指定应用", "关闭")
+MUSIC_APP_IDS = tuple(f"music_app_{i}" for i in range(1, 5))
 
 # The v12 13sp title measured only ~30 screenshot pixels, whereas the MIUI 12
 # reference title is ~40.  The body was ~39 versus ~35 in the old screenshot.
@@ -511,6 +516,64 @@ def lock_shortcut_button(side: str, kind: str) -> str:
     </Button>'''
 
 
+def patch_music_screen(root: ET.Element) -> None:
+    """Use one live display rule, including when the active player changes."""
+    music = root.find("MusicControl[@name='music']")
+    commands = root.find("ExternalCommands")
+    if music is None or commands is None:
+        raise RuntimeError("Missing lockscreen music control or lifecycle commands")
+    legacy = commands.find("Trigger[@action='resume,pause']")
+    if legacy is None:
+        raise RuntimeError("Missing legacy music visibility trigger")
+    commands.remove(legacy)
+    resume = ET.SubElement(commands, "Trigger", action="resume")
+    ET.SubElement(resume, "VariableCommand", name="music_dismissed", expression="0")
+
+    # MusicControl receives playback state even when autoShow is disabled.
+    # Never match two empty packages while the system is switching players.
+    matches = "||".join(f"eqs(@music.package,@{app}.package)" for app in MUSIC_APP_IDS)
+    rules = [
+        ("music_selected", matches),
+        ("music_allowed", "ifelse(eq(#music_mode,1),1,strIsEmpty(@music.package),0,"
+                          "eq(#music_mode,0),#music_selected,eq(#music_mode,2),not(#music_selected),0)"),
+        ("music_show", "eq(#music.music_state,1)*#music_allowed*not(#music_dismissed)"),
+    ]
+    start = list(root).index(commands)
+    for offset, (name, expression) in enumerate(rules):
+        root.insert(start + offset, ET.Element("Var", name=name, expression=expression))
+
+    music.set("autoShow", "false")
+    music.set("visibility", "#music_show")
+    for node in root:
+        if node.get("visibility") == "not(#music.visibility)":
+            node.set("visibility", "not(#music_show)")
+        if node.tag == "Button" and node.find("Triggers/Trigger[@action='double']") is not None:
+            node.set("visibility", "not(#music_show)")
+
+    # The old keep-awake timer has no corresponding setting in this lockstyle.
+    for timer in root.findall("Var"):
+        if timer.find("Trigger/ExternCommand[@command='pokewakelock']") is not None:
+            root.remove(timer)
+
+    # Place the control beside the record, below Next and above the time bar.
+    back = ET.fromstring('''<Button name="music_back" x="#sw - 254" y="#sh - 480"
+            w="240" h="132" alignChildren="true" visibility="#music_show">
+        <Normal>
+            <Rectangle x="12" y="20" w="216" h="92" cornerRadius="46" fillColor="#222222" />
+        </Normal>
+        <Pressed>
+            <Rectangle x="12" y="20" w="216" h="92" cornerRadius="46" fillColor="#444444" />
+        </Pressed>
+        <Text x="120" y="66" align="center" alignV="center" size="36" color="#ffffff" text="返回时钟" />
+        <Triggers>
+            <Trigger action="up">
+                <VariableCommand name="music_dismissed" expression="1" />
+            </Trigger>
+        </Triggers>
+    </Button>''')
+    root.insert(list(root).index(music) + 1, back)
+
+
 def patch_lockstyle_manifest(payload: bytes) -> bytes:
     """Use the default text face for the lock clock and keep the mixed layout."""
     text = payload.decode("utf-8")
@@ -572,7 +635,11 @@ def patch_lockstyle_manifest(payload: bytes) -> bytes:
         raise RuntimeError("Dark lockscreen notification content color not found")
 
     patched = re.sub(r"\s*<!--\s*联系邮箱：.*?-->\s*", "\n", patched, count=1)
-    return patched.encode("utf-8")
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    root = ET.fromstring(patched, parser=parser)
+    patch_music_screen(root)
+    ET.indent(root, space="\t")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
 def patch_lockstyle_config(payload: bytes) -> bytes:
@@ -620,6 +687,19 @@ def patch_lockstyle_config(payload: bytes) -> bytes:
             },
         )
     root.insert(1, shortcuts)
+    music = ET.Element("Group", text="锁屏音乐")
+    mode = ET.SubElement(
+        music, "NumberChoice", id="music_mode", text="显示音乐界面", default="0",
+        summary="默认只显示下方选中的应用。未选应用时显示时钟。",
+    )
+    for value, label in enumerate(MUSIC_MODES):
+        ET.SubElement(mode, "Item", value=str(value), text=label)
+    for index, app in enumerate(MUSIC_APP_IDS, 1):
+        ET.SubElement(
+            music, "AppPicker", id=app, text=f"应用 {index}",
+            summary="供「仅指定应用」和「排除指定应用」共用",
+        )
+    root.insert(2, music)
     ET.indent(root, space="\t")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
@@ -687,6 +767,7 @@ def patch_lockstyle(
         "date": "M月d日  EEEE, centered at y=520",
         "preserved": ["signature", "notification layout and behavior", "swipe unlock"],
         "notificationBodyColor": LOCKSCREEN_NOTIFICATION_BODY_COLOR,
+        "music": {"modes": MUSIC_MODES, "default": MUSIC_MODES[0], "appSlots": len(MUSIC_APP_IDS)},
         "designerContact": {"type": "QQ", "value": "363562671"},
         "shortcuts": {
             "left": "configurable: off / torch (default) / camera / selected app",
@@ -751,6 +832,7 @@ def description_xml() -> bytes:
         "修复澎湃OS4桌面文件夹灰色背景、通知卡片圆角和桌面时钟天气读取。"
         "桌面壁纸改为纯黑。"
         "锁屏左右快捷键可在主题个性化设置里分别选择关闭、手电筒、相机或应用。"
+        "锁屏音乐默认仅显示指定应用，双击时钟可选择播放器。点「返回时钟」可收起音乐界面。"
         "通知卡片近白色底、文字层次和快捷开关颜色参考MIUI12调整。"
     )
     xml = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>

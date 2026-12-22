@@ -12,7 +12,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v18.mtz"
+THEME = BUILD / "XM-OS4-Black-Mix-AllFixes-v19.mtz"
 WIDGET = BUILD / "XM-OS4-Black-Weather-Clock-4x2-v2.mtz"
 
 
@@ -53,7 +53,7 @@ class PackageTests(unittest.TestCase):
             description = ET.fromstring(package.read("description.xml"))
             self.assertEqual(description.findtext("author"), "elmagnifico")
             self.assertEqual(description.findtext("designer"), "elmagnifico")
-            self.assertEqual(description.findtext("version"), "18.0")
+            self.assertEqual(description.findtext("version"), "19.0")
             self.assertIn(package.read("fonts")[:4], {b"\x00\x01\x00\x00", b"OTTO", b"true"})
             self.assertNotIn("rights", " ".join(package.namelist()))
 
@@ -163,6 +163,44 @@ class PackageTests(unittest.TestCase):
                 self.assertNotIn("反馈QQ群", config_text)
                 self.assertNotIn("app_right", config_text)
                 self.assertNotIn("music_v", config_text)
+
+    def test_music_screen_and_clock_are_mutually_exclusive(self) -> None:
+        with zipfile.ZipFile(THEME) as package:
+            with zipfile.ZipFile(io.BytesIO(package.read("lockscreen"))) as lockscreen:
+                manifest = ET.fromstring(lockscreen.read("advance/manifest.xml"))
+                config = ET.fromstring(lockscreen.read("advance/config.xml"))
+
+        group = config.find("Group[@text='锁屏音乐']")
+        mode = group.find("NumberChoice")
+        labels = {item.get("value"): item.get("text") for item in mode.findall("Item")}
+        self.assertEqual(labels[mode.get("default")], "仅指定应用")
+        self.assertEqual(set(labels.values()), {"关闭", "仅指定应用", "排除指定应用", "全部应用"})
+        pickers = {picker.get("id") for picker in group.findall("AppPicker")}
+        self.assertEqual(len(pickers), 4)
+        rules = " ".join(var.get("expression", "") for var in manifest.findall("Var"))
+        self.assertIn("@music.package", rules)
+        self.assertIn("#" + mode.get("id"), rules)
+        for picker in pickers:
+            self.assertIn(f"@{picker}.package", rules)
+
+        player = manifest.find("MusicControl")
+        self.assertEqual(player.get("autoShow"), "false")
+        self.assertIsNone(manifest.find(".//Command[@target='music.visibility']"))
+        visible = player.get("visibility")
+        self.assertIsNotNone(manifest.find(f"Var[@name='{visible.removeprefix('#')}']"))
+        clock = next(g for g in manifest.findall("Group") if g.find("DateTime[@name='lock_clock']") is not None)
+        for element in (clock, manifest.find("Group[@name='notice']"), manifest.find("Text[@textExp='@diy_text']")):
+            self.assertEqual(element.get("visibility"), f"not({visible})")
+
+        back = manifest.find("Button[@name='music_back']")
+        self.assertEqual(back.get("visibility"), visible)
+        actions = list(back.find("Triggers/Trigger[@action='up']"))
+        self.assertEqual([a.tag for a in actions], ["VariableCommand"])
+        self.assertEqual(actions[0].get("expression"), "1")
+        flag = actions[0].get("name")
+        self.assertIn(f"#{flag}", rules)
+        reset = manifest.find(f"ExternalCommands/Trigger[@action='resume']/VariableCommand[@name='{flag}']")
+        self.assertEqual(reset.get("expression"), "0")
 
     def test_widget(self) -> None:
         with zipfile.ZipFile(WIDGET) as package:
